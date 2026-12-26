@@ -1,4 +1,4 @@
-export const venues = [
+export const venues = Object.freeze([
   "gateio",
   "kucoin",
   "coinbase",
@@ -9,7 +9,7 @@ export const venues = [
   "bybit",
   "okx",
   "bitget",
-] as const;
+] as const);
 export type Venue = (typeof venues)[number];
 export const HOUR = 3600000;
 export interface Sample {
@@ -95,9 +95,14 @@ export function term(m: Market) {
         : slopePp > 0
           ? "contango"
           : "backwardation";
+  const durations = new Map(m.history.map((s) => [s.time, s.hours ?? m.hours]));
+  const coveredHours = history.reduce(
+    (sum, [time]) => sum + durations.get(time)!,
+    0,
+  );
   const coverage = !samples[3]
     ? "none"
-    : samples[3] * m.hours < 720
+    : coveredHours < 720
       ? "partial"
       : "full";
   return {
@@ -134,6 +139,11 @@ function aligned(m: Market) {
   );
 }
 export function spreads(markets: Market[]) {
+  if (
+    markets.some((m) => m.symbol !== markets[0].symbol) ||
+    new Set(markets.map((m) => m.venue)).size !== markets.length
+  )
+    throw Error("Use one symbol and unique venues");
   const ranked = markets
     .filter((m) => m.rate !== null && !m.error)
     .map((m) => ({ m, apr: annualize(m.rate!, m.hours), history: aligned(m) }))

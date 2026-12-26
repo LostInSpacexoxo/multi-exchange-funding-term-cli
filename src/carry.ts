@@ -14,6 +14,7 @@ import {
   cancel,
   receipt,
   notice,
+  type Order,
 } from "./orders.js";
 import {
   mkdirSync,
@@ -31,12 +32,12 @@ export const caps = Object.freeze({
   dayUsd: 500,
   openOrders: 4,
 });
-type Options = {
+export type CarryOptions = {
   notionalUsd: number;
   longExchange?: Venue;
   shortExchange?: Venue;
 };
-function validate(o: Options) {
+function validate(o: CarryOptions) {
   if (
     !Number.isFinite(o.notionalUsd) ||
     o.notionalUsd <= 0 ||
@@ -75,7 +76,25 @@ function quote(m: Market, buy: boolean) {
     throw Error("Invalid instrument constraints");
   return { m, rules, buy, price, step };
 }
-function sizePair(a: Market, b: Market, usd: number) {
+export interface CarryLeg {
+  instrument: string;
+  side: "long" | "short";
+  limit: string;
+  baseQty: string;
+  notionalUsd: number;
+  order: Order;
+}
+export interface CarryPlan {
+  symbol: string;
+  fixture: boolean;
+  carryApr: number;
+  legs: [CarryLeg, CarryLeg];
+}
+function sizePair(
+  a: Market,
+  b: Market,
+  usd: number,
+): CarryPlan["legs"] | undefined {
   const long = quote(a, true),
     short = quote(b, false);
   const step = commonStep(long.step, short.step);
@@ -85,37 +104,39 @@ function sizePair(a: Market, b: Market, usd: number) {
     .floor()
     .mul(step);
   if (!baseQty.gt(0)) return;
-  const legs = [long, short].map(({ m, rules, buy, price }) => {
-    const size = baseQty.div(rules.multiplier);
-    const value = price.mul(baseQty);
-    if (
-      !size.mod(rules.step).isZero() ||
-      size.lt(rules.minSize) ||
-      value.lt(rules.minUsd) ||
-      value.gt(usd) ||
-      !size.eq(size.toNumber()) ||
-      !price.eq(price.toNumber())
-    )
-      return;
-    return {
-      instrument: m.instrument,
-      side: buy ? "long" : "short",
-      limit: price.toFixed(),
-      baseQty: baseQty.toFixed(),
-      notionalUsd: value.toNumber(),
-      order: template(
-        m.venue,
-        m.instrument,
-        buy,
-        size.toFixed(),
-        price.toFixed(),
-      ),
-    };
-  });
+  const legs = [long, short].map<CarryLeg | undefined>(
+    ({ m, rules, buy, price }) => {
+      const size = baseQty.div(rules.multiplier);
+      const value = price.mul(baseQty);
+      if (
+        !size.mod(rules.step).isZero() ||
+        size.lt(rules.minSize) ||
+        value.lt(rules.minUsd) ||
+        value.gt(usd) ||
+        !size.eq(size.toNumber()) ||
+        !price.eq(price.toNumber())
+      )
+        return;
+      return {
+        instrument: m.instrument,
+        side: buy ? "long" : "short",
+        limit: price.toFixed(),
+        baseQty: baseQty.toFixed(),
+        notionalUsd: value.toNumber(),
+        order: template(
+          m.venue,
+          m.instrument,
+          buy,
+          size.toFixed(),
+          price.toFixed(),
+        ),
+      };
+    },
+  );
   if (legs[0] && legs[1]) return [legs[0], legs[1]];
 }
 
-export function planCarry(markets: Market[], options: Options) {
+export function planCarry(markets: Market[], options: CarryOptions): CarryPlan {
   validate(options);
   if (markets.some((m) => m.symbol !== markets[0].symbol))
     throw Error("Mixed symbols");
@@ -227,7 +248,7 @@ async function locked<T>(
 
 export async function runCarry(
   symbol: string,
-  options: Options & {
+  options: CarryOptions & {
     fixture?: boolean;
     live?: boolean;
     exchanges?: readonly Venue[];
@@ -237,8 +258,13 @@ export async function runCarry(
   validate(o);
   const live = o.live === true;
   if (live && o.fixture) throw Error("Fixture orders cannot go live");
-  const plan = planCarry(await fetchMarkets(symbol, o), o);
-  if (!live) return { ...plan, mode: "dry-run", caps };
+  if (live) {
+    if (o.longExchange) credentials(o.longExchange);
+    if (o.shortExchange) credentials(o.shortExchange);
+  }
+  const markets = await fetchMarkets(symbol, o);
+  const plan = planCarry(markets, o);
+  if (!live) return { ...plan, mode: "dry-run" as const, caps };
   if (plan.fixture || plan.carryApr <= 0)
     throw Error("Live orders require positive gross carry and live data");
   const keys = plan.legs.map((l) => credentials(l.order.venue));
@@ -261,6 +287,8 @@ export async function runCarry(
     const ids: string[] = [];
     for (const [i, leg] of plan.legs.entries()) {
       const { order, instrument } = leg;
+      if (Date.now() - markets[0].asOf > 60000)
+        throw Error("Stale quotes. Reconcile any earlier leg before retrying.");
       const row: Entry = {
         venue: order.venue,
         instrument,
@@ -285,7 +313,7 @@ export async function runCarry(
         );
       }
     }
-    return { ...plan, mode: "live", ids, notice, caps };
+    return { ...plan, mode: "live" as const, ids, notice, caps };
   });
 }
 

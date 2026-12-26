@@ -17,3 +17,9 @@ All ten adapters expose capabilities and usable public observations or explicit 
 ## Test plan
 
 Exercise analytics, fixtures, output escaping, adapter errors, risk and ownership offline. Inspect locally mocked signed SDK requests for attribution on every venue. Run typecheck, build, lint, offline tests, package installation checks and negative live gate. Leave live public tests opt-in and do not contact production during development.
+
+## Implementation choices
+
+- Use BASE/USDT input with venue-specific quote proxies. Attempt Coinbase Advanced Trade public perpetual and spot products and public International history when the perpetual is available.
+- Use current minus trailing population mean for z-scores and nearest-minute matching for spreads. Flag absolute z of 2 or pair percentile of 95 with at least 20 matches.
+- Cap each order at $100, the process at $200, rolling 24 hours at $500 and unresolved orders at four. Reject live non-positive carry, quotes older than one minute and mark divergence above 5%. Bind acknowledged IDs to local credentials with a keyed receipt.

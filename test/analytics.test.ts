@@ -41,3 +41,17 @@ test("aligns histories and ranks by signed short minus long", () => {
   assert.equal(pair.carryApr.toFixed(2), "10.95");
   assert.equal(term(a).z7d, null);
 });
+
+test("mixed intervals annualize equal economics equally and unmatched histories stay null", () => {
+  const a = fixture("htx", "ETH/USDT");
+  const b = fixture("binance", "ETH/USDT");
+  a.history = [
+    { time: a.asOf, rate: 0.0001, hours: 1 },
+    { time: a.asOf - 4 * HOUR, rate: 0.0004, hours: 4 },
+  ];
+  assert.equal(term(a).z7d, null);
+  b.history = [{ time: b.asOf - 8 * HOUR, rate: 0.0001 }];
+  assert.equal(spreads([a, b])[0].percentile, null);
+  assert.throws(() => spreads([a, a]));
+  assert.throws(() => spreads([a, fixture("gateio", "BTC/USDT")]));
+});

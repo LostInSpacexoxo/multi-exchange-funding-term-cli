@@ -1,6 +1,6 @@
 import { RestClient as Gate } from "gateio-api";
 import { FuturesClient as Kucoin } from "kucoin-api";
-import { CBAdvancedTradeClient } from "coinbase-api";
+import { CBAdvancedTradeClient, CBInternationalClient } from "coinbase-api";
 import { RestClient as Hyper } from "@siebly/hyperliquid-api";
 import { DerivativesClient } from "@siebly/kraken-api";
 import { FuturesClient as Htx } from "@siebly/htx-api";
@@ -118,15 +118,29 @@ async function read(
           s.time <= asOf && Number.isFinite(s.time) && Number.isFinite(s.rate),
       )
       .sort((a, b) => b.time - a.time);
-    const interval = number(hours) || (valid[0]?.time - valid[1]?.time) / HOUR;
+    const interval =
+      number(hours) || Math.round((valid[0]?.time - valid[1]?.time) / HOUR);
     if (!Number.isFinite(number(rate)) || !(interval > 0 && interval <= 24))
       throw Error("Missing funding");
     // A settlement covers the period since the previous settlement.
     const samples = valid.map((s, i) => {
-      const gap = Math.round((s.time - valid[i + 1]?.time) / HOUR);
+      const elapsed = (s.time - valid[i + 1]?.time) / HOUR;
+      const gap = Math.round(elapsed);
+      // A single longer gap can also mean a missing observation.
+      const adjacent = [
+        valid[i - 1]?.time - s.time,
+        valid[i + 1]?.time - valid[i + 2]?.time,
+      ];
+      const supported =
+        gap <= interval || adjacent.some((ms) => Math.round(ms / HOUR) === gap);
       return {
         ...s,
-        hours: [1, 2, 4, 8].includes(gap) && gap <= interval ? gap : interval,
+        hours:
+          supported &&
+          Math.abs(elapsed - gap) < 1 / 60 &&
+          [1, 2, 4, 8].includes(gap)
+            ? gap
+            : interval,
       };
     });
     const price = number(mark);
@@ -137,7 +151,13 @@ async function read(
       mark: Number.isFinite(price) && price > 0 ? price : null,
       history: samples,
       rules: limits,
-      note: valid.length ? "" : "History unavailable",
+      note: [
+        !valid.length && "History unavailable",
+        !(price > 0) && "No price",
+        !limits && "No trading rules",
+      ]
+        .filter(Boolean)
+        .join(", "),
     };
   };
   switch (venue) {
@@ -194,11 +214,28 @@ async function read(
       market.spot = Number.isFinite(ref) && ref > 0 ? ref : null;
       const rate = m?.future_product_details?.perpetual_details?.funding_rate;
       if (m && Number.isFinite(number(rate))) {
+        const international = new CBInternationalClient({}, network);
+        const history = await pages(
+          async (page) => {
+            const response = await international.getHistoricalFundingRates({
+              instrument: base + "-PERP",
+              result_limit: 100,
+              result_offset: (page - 1) * 100,
+            });
+            const records: { event_time: string; funding_rate: string }[] =
+              Array.isArray(response) ? response : response.results;
+            return records.map((r) =>
+              sample(Date.parse(r.event_time), r.funding_rate),
+            );
+          },
+          100,
+          asOf,
+        );
         return finish(
           rate,
           m.price,
           1,
-          [],
+          history,
           m.trading_disabled || m.cancel_only
             ? undefined
             : rules(
@@ -449,7 +486,8 @@ async function read(
 }
 
 export function fixture(venue: Venue, symbol: string): Market {
-  const base = normalizeSymbol(symbol).split("/")[0];
+  symbol = normalizeSymbol(symbol);
+  const base = symbol.split("/")[0];
   const asOf = Date.UTC(2026, 0, 31),
     i = venues.indexOf(venue);
   const mark =
@@ -500,7 +538,7 @@ export async function fetchMarkets(
   options: { exchanges?: readonly Venue[]; fixture?: boolean } = {},
 ): Promise<Market[]> {
   symbol = normalizeSymbol(symbol);
-  const selected = options.exchanges ?? venues;
+  const selected = [...(options.exchanges ?? venues)];
   if (
     !selected.length ||
     selected.some((v) => !venues.includes(v)) ||
