@@ -183,9 +183,7 @@ export function credentials(venue: Venue) {
     return value;
   };
   const apiKey = venue === "hyperliquid" ? "" : required("API_KEY");
-  const apiSecret = required(
-    venue === "hyperliquid" ? "PRIVATE_KEY" : "API_SECRET",
-  );
+  const apiSecret = venue === "hyperliquid" ? required("PRIVATE_KEY") : required("API_SECRET");
   const apiPass = ["kucoin", "okx", "bitget"].includes(venue)
     ? required("API_PASSPHRASE")
     : undefined;

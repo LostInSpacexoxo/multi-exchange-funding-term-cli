@@ -87,30 +87,24 @@ test("mock execution reserves caps, authenticates ownership and cancels by recor
       },
     ],
   });
-  mock
-    .get(/market\/tickers/)
-    .reply(200, {
-      retCode: 0,
-      result: {
-        list: [
-          { fundingRate: ".001", markPrice: 100, fundingIntervalHour: "8" },
-        ],
-      },
-    });
-  mock
-    .get(/instruments-info/)
-    .reply(200, {
-      retCode: 0,
-      result: {
-        list: [
-          {
-            status: "Trading",
-            priceFilter: { tickSize: ".01" },
-            lotSizeFilter: { qtyStep: "1", minOrderQty: "1" },
-          },
-        ],
-      },
-    });
+  mock.get(/market\/tickers/).reply(200, {
+    retCode: 0,
+    result: {
+      list: [{ fundingRate: ".001", markPrice: 100, fundingIntervalHour: "8" }],
+    },
+  });
+  mock.get(/instruments-info/).reply(200, {
+    retCode: 0,
+    result: {
+      list: [
+        {
+          status: "Trading",
+          priceFilter: { tickSize: ".01" },
+          lotSizeFilter: { qtyStep: "1", minOrderQty: "1" },
+        },
+      ],
+    },
+  });
   for (const v of ["BINANCE", "BYBIT"])
     for (const k of ["API_KEY", "API_SECRET"])
       process.env[v + "_" + k] = randomBytes(32).toString("hex");
