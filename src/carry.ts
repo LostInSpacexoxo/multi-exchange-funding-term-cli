@@ -261,6 +261,23 @@ export async function runCarry(
   if (live) {
     if (o.longExchange) credentials(o.longExchange);
     if (o.shortExchange) credentials(o.shortExchange);
+    const candidates = o.exchanges ?? venues;
+    if (candidates.length === 2) {
+      for (const venue of candidates) credentials(venue);
+    } else {
+      const configured = candidates.filter((venue) => {
+        try {
+          credentials(venue);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (configured.length < 2)
+        throw Error(
+          "Live trading requires two configured venue credentials and debug tracing disabled",
+        );
+    }
   }
   const markets = await fetchMarkets(symbol, o);
   const plan = planCarry(markets, o);

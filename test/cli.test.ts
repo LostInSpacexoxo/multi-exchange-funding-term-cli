@@ -75,3 +75,27 @@ test("plans stay offline, reject live fixture with builder notice", () => {
   assert.match(live.stderr, /SIEBLY.*0\.1%/);
   assert.match(live.stderr, /cannot go live/);
 });
+
+test("live preflight rejects missing keys before public requests", () => {
+  const env = { ...process.env };
+  delete env.BINANCE_API_KEY;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "src/cli.ts",
+      "plan-carry",
+      "--symbol",
+      "BTC/USDT",
+      "--notional-usd",
+      "100",
+      "--exchanges",
+      "binance,bybit",
+      "--live",
+    ],
+    { encoding: "utf8", env },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Missing BINANCE_API_KEY/);
+});

@@ -62,17 +62,17 @@ test("keeps spot-only Coinbase and isolates failing peers", async () => {
   await assert.rejects(fetchMarkets(symbol, { exchanges: ["htx", "htx"] }));
 });
 
-test("mock execution reserves caps, authenticates ownership and cancels by recorded ID only", async () => {
+function mockSession() {
   process.env.HOME = mkdtempSync(join(tmpdir(), "funding-"));
   const dir = join(process.env.HOME, ".multi-exchange-funding-term-cli");
   const path = join(dir, "orders.json");
   const o = {
-    notionalUsd: 100,
+    notionalUsd: 60,
     live: true,
     exchanges: ["binance", "bybit"] as const,
   };
   const mock = nock(/https:\/\/.+/).persist();
-  mock.get(/premiumIndex/).reply(200, { markPrice: 100, lastFundingRate: 0 });
+  mock.get(/premiumIndex/).reply(200, { markPrice: 10, lastFundingRate: 0 });
   mock.get(/fundingInfo/).reply(200, []);
   mock.get(/exchangeInfo/).reply(200, {
     symbols: [
@@ -90,7 +90,7 @@ test("mock execution reserves caps, authenticates ownership and cancels by recor
   mock.get(/market\/tickers/).reply(200, {
     retCode: 0,
     result: {
-      list: [{ fundingRate: ".001", markPrice: 100, fundingIntervalHour: "8" }],
+      list: [{ fundingRate: ".001", markPrice: 10, fundingIntervalHour: "8" }],
     },
   });
   mock.get(/instruments-info/).reply(200, {
@@ -108,6 +108,10 @@ test("mock execution reserves caps, authenticates ownership and cancels by recor
   for (const v of ["BINANCE", "BYBIT"])
     for (const k of ["API_KEY", "API_SECRET"])
       process.env[v + "_" + k] = randomBytes(32).toString("hex");
+  return { mock, o, dir, path };
+}
+test("mock execution reserves caps, authenticates ownership and cancels by recorded ID only", async () => {
+  const { mock, o, dir, path } = mockSession();
   delete process.env.BYBIT_API_SECRET;
   await assert.rejects(runCarry(symbol, o), /Missing BYBIT/);
   process.env.BYBIT_API_SECRET = randomBytes(32).toString("hex");
@@ -116,7 +120,7 @@ test("mock execution reserves caps, authenticates ownership and cancels by recor
     venue: "binance",
     instrument: "BTCUSDT",
     state: "pending",
-    usd: 80,
+    usd: 100,
     at: Date.now(),
   };
   writeFileSync(path, JSON.stringify(Array(4).fill(pending)));
@@ -161,5 +165,32 @@ test("mock execution reserves caps, authenticates ownership and cancels by recor
   assert.equal((await cancelOwned({ live: true })).orders[0].state, "open");
   writeFileSync(path, "broken");
   await assert.rejects(cancelOwned(), /journal/);
+  nock.cleanAll();
+});
+
+test("failure of the second leg keeps the first ID and reserves the unknown order", async () => {
+  const { mock, o, path } = mockSession();
+  mock.post(/fapi.*order/).reply(200, { orderId: 301 });
+  mock
+    .post(/order\/create/)
+    .reply(200, { retCode: 10001, retMsg: process.env.BYBIT_API_SECRET });
+  const options = { ...o, notionalUsd: 40 };
+  await assert.rejects(runCarry(symbol, options), {
+    message:
+      "Live order uncertain on bybit. Check fills and journal immediately. Earlier legs may be open.",
+  });
+  assert.ok(
+    !readFileSync(path, "utf8").includes(process.env.BYBIT_API_SECRET!),
+  );
+  const preview = await cancelOwned();
+  assert.deepEqual(
+    preview.orders.map((x) => [x.id, x.state]),
+    [
+      ["301", "open"],
+      [undefined, "pending"],
+    ],
+  );
+  const pending = await cancelOwned({ live: true, exchange: "bybit" });
+  assert.equal(pending.orders[0].state, "pending");
   nock.cleanAll();
 });
